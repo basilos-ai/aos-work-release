@@ -1402,15 +1402,15 @@ LICENSE_CALLBACK_PATH = '/typekey/api/v1/system/license/webhook'
 def studio_license_changes(current, public_url):
     public_url = public_url.rstrip('/')
     previous = current.get('ASSETS_SEARCH_SNAPSHOT_URL', '').removesuffix('/basilos/asset/search-embed').rstrip('/')
-    callback = current.get('LICENSE_HUB_WEBHOOK_URL', '')
+    callback = current.get('LICENSE_URL', '')
     changes = {}
-    hub = current.get('LICENSE_HUB_API_URL', '')
+    hub = current.get('LICENSE_URL', '')
     if not hub or hub.startswith('CHANGE_ME'):
-        changes['LICENSE_HUB_API_URL'] = LICENSE_HUB_DEFAULT
+        changes['LICENSE_URL'] = LICENSE_HUB_DEFAULT
     if public_url.startswith('https://') and (
             not callback or callback.startswith('CHANGE_ME') or
             (previous and callback == previous + LICENSE_CALLBACK_PATH)):
-        changes['LICENSE_HUB_WEBHOOK_URL'] = public_url + LICENSE_CALLBACK_PATH
+        changes['LICENSE_URL'] = public_url + LICENSE_CALLBACK_PATH
     return changes
 
 
@@ -1421,7 +1421,7 @@ def sync_studio_license(public_url):
 
 def verify_studio_license():
     current = ops.read_env(ops.env_path('studio'))
-    for key in ('LICENSE_HUB_API_URL', 'LICENSE_HUB_WEBHOOK_URL'):
+    for key in ('LICENSE_URL', 'LICENSE_URL'):
         expected = current.get(key, '')
         if expected and ops.capture(ops.compose('studio') + ['exec', '-T', 'studio', 'printenv', key]).strip() != expected:
             raise ValueError('Studio backend has stale ' + key + '; recreate the backend before activating a license.')
@@ -2020,16 +2020,17 @@ COMPOSE_FILE=docker-compose.studio.yaml
 
 # Studio images for this deployment release.
 STUDIO_IMAGE=ghcr.io/basilos-ai/studio-backend
-STUDIO_VERSION=v1.8.12
+STUDIO_VERSION=v1.8.16
 STUDIO_FRONTEND_IMAGE=ghcr.io/basilos-ai/studio-frontend
-STUDIO_FRONTEND_VERSION=v1.8.14
+STUDIO_FRONTEND_VERSION=v1.8.17
 NODE_SANDBOX_IMAGE=ghcr.io/basilos-ai/studio-node-sandbox
 NODE_SANDBOX_VERSION=v1.0.0
 
 # Production License Hub for Studio online activation
-LICENSE_HUB_API_URL=https://license-hub.aos.work
-# Public HTTPS callback to this Studio deployment
-LICENSE_HUB_WEBHOOK_URL=
+LICENSE_URL=https://license-hub.aos.work
+
+# Use Workbench Authentication Center mode, default to true
+# AUTH_CENTER_ENABLED=true
 
 # Studio published host ports
 STUDIO_API_HOST_PORT=12001
@@ -2533,6 +2534,18 @@ middleware_compose() (
 studio_compose() {
   docker compose --env-file "$ENV_FILE" --env-file "$STUDIO_ENV_FILE" \
     -f "$STUDIO_COMPOSE_FILE" "$@"
+}
+
+studio_has_preview_worker() {
+  studio_compose config --services | grep -Fxq preview-worker
+}
+
+studio_preview_version_supported() {
+  local version_pattern='^v?([0-9]+)\.([0-9]+)\.([0-9]+)([-.].*)?$'
+  if [[ "$1" =~ $version_pattern ]]; then
+    local major="${BASH_REMATCH[1]}" minor="${BASH_REMATCH[2]}" patch="${BASH_REMATCH[3]}"
+    (( 10#$major > 1 || (10#$major == 1 && (10#$minor > 8 || (10#$minor == 8 && 10#$patch >= 15))) ))
+  fi
 }
 
 prepare_owned_directory() {
@@ -3083,6 +3096,14 @@ deploy_studio() {
   ensure_studio_configuration
   mkdir -p "$DEPLOY_DIR/data/studio-logs"
   studio_compose config --quiet
+  if studio_has_preview_worker; then
+    studio_preview_version_supported "$(studio_get_env STUDIO_VERSION)" ||
+      die "The preview worker requires Studio v1.8.15 or later. Update the Studio API version first."
+    if [[ -n "$(studio_compose ps -q preview-worker)" ]]; then
+      ops check-images studio
+      studio_compose stop preview-worker
+    fi
+  fi
   ops up studio
   python3 "$SUPPORT_DIR/domain-ssl.py" --verify-studio-license
   studio_compose ps
@@ -3397,6 +3418,8 @@ update_service_version() {
   local pull_succeeded=false
   local backup_file=""
   local safe_current_version=""
+  local update_preview_worker=false
+  local updated_services=("$service")
 
   container_ids="$("$compose_command" ps -a -q "$service" 2>/dev/null || true)"
   if [[ -z "$container_ids" ]]; then
@@ -3407,6 +3430,14 @@ update_service_version() {
   image="$("$getter" "$image_key")"
   current_version="$("$getter" "$version_key")"
   prompt_image_version new_version "$label Docker tag" "$current_version"
+  if [[ "$compose_command" == studio_compose && "$service" == studio ]] && studio_has_preview_worker; then
+    if ! studio_preview_version_supported "$new_version"; then
+      warn "The preview worker requires Studio v1.8.15 or later."
+      return 1
+    fi
+    update_preview_worker=true
+    updated_services+=(preview-worker)
+  fi
   printf '%s: %s:%s -> %s:%s\n' "$label" "$image" "$current_version" "$image" "$new_version"
   confirm "Update ${label}?" "$confirm_default" || return
 
@@ -3436,12 +3467,21 @@ update_service_version() {
   cp -a -- "$env_file" "$backup_file"
   info "Environment backup: $backup_file"
 
+  if [[ "$update_preview_worker" == true ]]; then
+    studio_compose stop preview-worker || return 1
+  fi
   "$setter" "$version_key" "$new_version"
   if "$compose_command" config --quiet &&
-    compose_recreate "$compose_command" "$service"; then
-    "$compose_command" ps "$service"
+    compose_recreate "$compose_command" "$service" &&
+    { [[ "$update_preview_worker" == false ]] || compose_recreate "$compose_command" preview-worker; }; then
+    "$compose_command" ps "${updated_services[@]}"
     success "Updated $label to ${new_version}."
     return
+  fi
+
+  if [[ "$update_preview_worker" == true ]]; then
+    warn "Studio update incomplete. Check the API, database migrations and worker before recovery. Environment backup: $backup_file"
+    return 1
   fi
 
   cp -a -- "$backup_file" "$env_file"
@@ -3774,6 +3814,10 @@ restart_services() {
     ops up "$group" "$service" --recreate --no-deps
   else
     [[ -n "$("${group}_compose" ps -a -q)" ]] || die 'Deploy this project first.'
+    if [[ "$group" == studio ]] && studio_has_preview_worker; then
+      studio_preview_version_supported "$(studio_get_env STUDIO_VERSION)" ||
+        die "The preview worker requires Studio v1.8.15 or later. Update the Studio API version first."
+    fi
     ops up "$group" --recreate
   fi
   # Refresh static backend DNS after recreation.

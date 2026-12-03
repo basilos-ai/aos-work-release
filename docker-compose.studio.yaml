@@ -8,23 +8,55 @@ services:
       - studio
 
   studio:
-    image: "${STUDIO_IMAGE}:${STUDIO_VERSION}"
+    image: &studio-image "${STUDIO_IMAGE}:${STUDIO_VERSION}"
     restart: unless-stopped
-    env_file:
+    mem_limit: ${STUDIO_API_MEMORY_LIMIT:-4g}
+    env_file: &studio-env-files
       - .env.middleware
       - .env.studio
     environment:
       NODE_SANDBOX_HOST: http://node-sandbox:3000
+      TYPEKEY_ASSETS_PREVIEW_WORKER_ENABLED: 'false'
+      TYPEKEY_ASSETS_PREVIEW_WORKER_ONLY: 'false'
     ports:
       - "${STUDIO_API_HOST_PORT}:12001"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/12001"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 60s
     volumes:
       - ./data/studio-logs:/usr/src/app/logs
     depends_on:
       node-sandbox:
         condition: service_started
-    networks:
+    networks: &studio-networks
       - studio
       - middleware
+
+  preview-worker:
+    image: *studio-image
+    init: true
+    restart: unless-stopped
+    mem_limit: ${STUDIO_PREVIEW_MEMORY_LIMIT:-3g}
+    cpus: ${STUDIO_PREVIEW_CPUS:-1.0}
+    tmpfs:
+      - /tmp:size=768m
+    env_file: *studio-env-files
+    environment:
+      FONTCONFIG_FILE: /etc/fonts/fonts.conf
+      JAVA_OPTS: "${STUDIO_PREVIEW_JAVA_OPTS:--Xms128m -Xmx768m -XX:+ExitOnOutOfMemoryError}"
+      BASIL_ARMS_MONITORING_ENABLED: 'false'
+      TYPEKEY_ASSETS_PREVIEW_WORKER_ENABLED: 'true'
+      TYPEKEY_ASSETS_PREVIEW_WORKER_ONLY: 'true'
+      TYPEKEY_ASSETS_PREVIEW_OFFICE_HOME: /usr/lib/libreoffice
+      TYPEKEY_ASSETS_PREVIEW_FFMPEG_EXECUTABLE: /usr/bin/ffmpeg
+      POSTGRESQL_POOL_MAX_ACTIVE: 12
+    depends_on:
+      studio:
+        condition: service_healthy
+    networks: *studio-networks
 
   studio-frontend:
     image: "${STUDIO_FRONTEND_IMAGE}:${STUDIO_FRONTEND_VERSION}"

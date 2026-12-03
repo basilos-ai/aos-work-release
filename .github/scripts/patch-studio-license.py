@@ -15,15 +15,15 @@ LICENSE_CALLBACK_PATH = '/typekey/api/v1/system/license/webhook'
 def studio_license_changes(current, public_url):
     public_url = public_url.rstrip('/')
     previous = current.get('ASSETS_SEARCH_SNAPSHOT_URL', '').removesuffix('/basilos/asset/search-embed').rstrip('/')
-    callback = current.get('LICENSE_HUB_WEBHOOK_URL', '')
+    callback = current.get('LICENSE_URL', '')
     changes = {}
-    hub = current.get('LICENSE_HUB_API_URL', '')
+    hub = current.get('LICENSE_URL', '')
     if not hub or hub.startswith('CHANGE_ME'):
-        changes['LICENSE_HUB_API_URL'] = LICENSE_HUB_DEFAULT
+        changes['LICENSE_URL'] = LICENSE_HUB_DEFAULT
     if public_url.startswith('https://') and (
             not callback or callback.startswith('CHANGE_ME') or
             (previous and callback == previous + LICENSE_CALLBACK_PATH)):
-        changes['LICENSE_HUB_WEBHOOK_URL'] = public_url + LICENSE_CALLBACK_PATH
+        changes['LICENSE_URL'] = public_url + LICENSE_CALLBACK_PATH
     return changes
 
 
@@ -34,7 +34,7 @@ def sync_studio_license(public_url):
 
 def verify_studio_license():
     current = ops.read_env(ops.env_path('studio'))
-    for key in ('LICENSE_HUB_API_URL', 'LICENSE_HUB_WEBHOOK_URL'):
+    for key in ('LICENSE_URL', 'LICENSE_URL'):
         expected = current.get(key, '')
         if expected and ops.capture(ops.compose('studio') + ['exec', '-T', 'studio', 'printenv', key]).strip() != expected:
             raise ValueError('Studio backend has stale ' + key + '; recreate the backend before activating a license.')

@@ -29,14 +29,14 @@ def check():
         for file in ('.env.studio','.env.middleware','docker-compose.studio.yaml'):
             shutil.copyfile(ROOT/file,root/file)
         # Test the missing settings in an old deployment too.
-        domain.ops.edit_env(root/'.env.studio',{'LICENSE_HUB_API_URL':'','LICENSE_HUB_WEBHOOK_URL':''})
+        domain.ops.edit_env(root/'.env.studio',{'LICENSE_URL':'','LICENSE_URL':''})
         (root/'backend.py').write_text('''import json, os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 class Handler(BaseHTTPRequestHandler):
  def do_POST(self):
   body=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
   data=dict(path=self.path,body=body,proto=self.headers.get('X-Forwarded-Proto'),
-            hub=os.environ['LICENSE_HUB_API_URL'],callback=os.environ['LICENSE_HUB_WEBHOOK_URL'])
+            hub=os.environ['LICENSE_URL'],callback=os.environ['LICENSE_URL'])
   self.send_response(200); self.end_headers(); self.wfile.write(json.dumps(data).encode())
 HTTPServer(('0.0.0.0',12001),Handler).serve_forever()
 ''')
@@ -54,7 +54,7 @@ HTTPServer(('0.0.0.0',12001),Handler).serve_forever()
                 '--env-file',str(root/'.env.studio'),'-f',str(root/'docker-compose.studio.yaml'),'config','--format','json']))
             env=cfg['services']['studio']['environment']
             args=['docker','run','-d','--name',name,'-p','127.0.0.1::443','-v',str(root)+':/fixture:ro']
-            for field in ('LICENSE_HUB_API_URL','LICENSE_HUB_WEBHOOK_URL'):
+            for field in ('LICENSE_URL','LICENSE_URL'):
                 args+=['--env',field+'='+env[field]]
             command(args+['python:3.11-slim','python','/fixture/backend.py'])
         def capture(args):
@@ -93,7 +93,7 @@ HTTPServer(('0.0.0.0',12001),Handler).serve_forever()
             assert result['body']=='{"test":"not-a-license"}',result
             assert result['proto']=='https',result
             assert result['hub']=='https://license-hub.aos.work',result
-            expected=domain.ops.read_env(root/'.env.studio')['LICENSE_HUB_WEBHOOK_URL']
+            expected=domain.ops.read_env(root/'.env.studio')['LICENSE_URL']
             assert result['callback']==expected,result
             domain.verify_studio_license()
             return result
@@ -104,7 +104,7 @@ HTTPServer(('0.0.0.0',12001),Handler).serve_forever()
             domain.apply_urls('studio','new.example.com')
             result=request('new.example.com')
             assert result['callback']=='https://new.example.com'+CALLBACK
-            domain.ops.edit_env(root/'.env.studio',{'LICENSE_HUB_WEBHOOK_URL':'https://custom.example.com/callback'})
+            domain.ops.edit_env(root/'.env.studio',{'LICENSE_URL':'https://custom.example.com/callback'})
             domain.apply_urls('studio','studio.example.com')
             result=request('studio.example.com')
             assert result['callback']=='https://custom.example.com/callback'

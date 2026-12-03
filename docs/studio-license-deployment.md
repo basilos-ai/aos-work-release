@@ -5,8 +5,8 @@
 安装器会自动：
 
 - 为 Studio 配置 HTTPS，并把精确路径 `/typekey/api/v1/system/license/webhook` 转发至本机 Studio API 端口，保留 URI、请求体及转发协议头。
-- 当 `LICENSE_HUB_API_URL` 缺失、为空或为 `CHANGE_ME` 占位符时，设置为 `https://license-hub.aos.work`。
-- 当 `LICENSE_HUB_WEBHOOK_URL` 缺失、为空、为占位符，或等于旧 Studio 公网 URL 加上标准回调路径时，设置为 `https://<Studio域名>/typekey/api/v1/system/license/webhook`。
+- 当 `LICENSE_URL` 缺失、为空或为 `CHANGE_ME` 占位符时，设置为 `https://license-hub.aos.work`。
+- 当 `LICENSE_URL` 缺失、为空、为占位符，或等于旧 Studio 公网 URL 加上标准回调路径时，设置为 `https://<Studio域名>/typekey/api/v1/system/license/webhook`。
 - 保留其他非空的自定义 Hub 地址和回调。原来手工填写的标准旧域名回调也会随域名迁移；无法从其值区分它和自动生成的回调。
 - 域名更换时重建正在运行的 Studio 后端，随后核对容器内两个 License 环境变量；不只是重启容器。首次部署也会在启动后核对。
 

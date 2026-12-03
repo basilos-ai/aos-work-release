@@ -44,34 +44,34 @@ class StudioLicenseTests(unittest.TestCase):
 
     def test_fresh_deployment_then_domain_change(self):
         self.domain.apply_urls('studio', 'studio.example.com')
-        self.assertEqual(self.env()['LICENSE_HUB_API_URL'], 'https://license-hub.aos.work')
-        self.assertEqual(self.env()['LICENSE_HUB_WEBHOOK_URL'], 'https://studio.example.com'+CALLBACK)
+        self.assertEqual(self.env()['LICENSE_URL'], 'https://license-hub.aos.work')
+        self.assertEqual(self.env()['LICENSE_URL'], 'https://studio.example.com'+CALLBACK)
         self.domain.ops.up.assert_not_called()  # initial deployment starts later
         self.domain.ops.capture.side_effect=lambda args: self.env().get(args[-1],'') if 'printenv' in args else 'running-container'
         self.domain.apply_urls('studio', 'new.example.com')
-        self.assertEqual(self.env()['LICENSE_HUB_WEBHOOK_URL'], 'https://new.example.com'+CALLBACK)
+        self.assertEqual(self.env()['LICENSE_URL'], 'https://new.example.com'+CALLBACK)
         self.domain.ops.up.assert_called_once_with('studio',['studio'],recreate=True,no_deps=True,interactive=False)
 
     def test_custom_callback_and_hub_survive(self):
         self.domain.ops.edit_env(self.root/'.env.studio',{
-            'LICENSE_HUB_API_URL':'https://private.example.com',
-            'LICENSE_HUB_WEBHOOK_URL':'https://callback.example.com/custom'})
+            'LICENSE_URL':'https://private.example.com',
+            'LICENSE_URL':'https://callback.example.com/custom'})
         self.domain.apply_urls('studio','studio.example.com')
         self.domain.apply_urls('studio','new.example.com')
-        self.assertEqual(self.env()['LICENSE_HUB_WEBHOOK_URL'],'https://callback.example.com/custom')
-        self.assertEqual(self.env()['LICENSE_HUB_API_URL'],'https://private.example.com')
+        self.assertEqual(self.env()['LICENSE_URL'],'https://callback.example.com/custom')
+        self.assertEqual(self.env()['LICENSE_URL'],'https://private.example.com')
 
     def test_empty_legacy_and_placeholder_defaults(self):
-        self.domain.ops.edit_env(self.root/'.env.studio',{'LICENSE_HUB_API_URL':'CHANGE_ME_HUB','LICENSE_HUB_WEBHOOK_URL':'CHANGE_ME_CALLBACK'})
+        self.domain.ops.edit_env(self.root/'.env.studio',{'LICENSE_URL':'CHANGE_ME_HUB','LICENSE_URL':'CHANGE_ME_CALLBACK'})
         self.domain.sync_studio_license('https://studio.example.com/')
-        self.assertEqual(self.env()['LICENSE_HUB_WEBHOOK_URL'],'https://studio.example.com'+CALLBACK)
-        self.assertEqual(self.env()['LICENSE_HUB_API_URL'],'https://license-hub.aos.work')
+        self.assertEqual(self.env()['LICENSE_URL'],'https://studio.example.com'+CALLBACK)
+        self.assertEqual(self.env()['LICENSE_URL'],'https://license-hub.aos.work')
         self.domain.sync_studio_license('https://studio.example.com/')
-        self.assertEqual(self.env()['LICENSE_HUB_WEBHOOK_URL'],'https://studio.example.com'+CALLBACK)
+        self.assertEqual(self.env()['LICENSE_URL'],'https://studio.example.com'+CALLBACK)
 
     def test_http_does_not_invent_public_https(self):
         self.domain.sync_studio_license('http://192.0.2.1:12000')
-        self.assertNotIn('LICENSE_HUB_WEBHOOK_URL',self.env())
+        self.assertNotIn('LICENSE_URL',self.env())
 
     def test_https_route_is_exact_backend_route_and_preserves_uri(self):
         text=self.domain.nginx_text('studio.example.com',12000,True,'studio')
@@ -90,7 +90,7 @@ class StudioLicenseTests(unittest.TestCase):
     def test_stale_backend_environment_is_rejected(self):
         self.domain.sync_studio_license('https://studio.example.com')
         self.domain.ops.capture.return_value='stale'
-        with self.assertRaisesRegex(ValueError,'stale LICENSE_HUB_API_URL'):
+        with self.assertRaisesRegex(ValueError,'stale LICENSE_URL'):
             self.domain.verify_studio_license()
 
 if __name__=='__main__': unittest.main()
