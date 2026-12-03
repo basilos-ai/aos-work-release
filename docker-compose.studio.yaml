@@ -19,7 +19,7 @@ services:
       TYPEKEY_ASSETS_PREVIEW_WORKER_ENABLED: 'false'
       TYPEKEY_ASSETS_PREVIEW_WORKER_ONLY: 'false'
     ports:
-      - "${STUDIO_API_HOST_PORT}:12001"
+      - "127.0.0.1:${STUDIO_API_HOST_PORT}:12001"
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/12001"]
       interval: 5s
@@ -65,7 +65,7 @@ services:
       TZ: ${TZ}
       SERVER_HOST: http://studio:12001
     ports:
-      - "${STUDIO_FRONTEND_HOST_PORT}:80"
+      - "127.0.0.1:${STUDIO_FRONTEND_HOST_PORT}:80"
     volumes:
       - ./data/studio-logs:/var/log/nginx
     depends_on:
