@@ -910,6 +910,7 @@ import deployment_state
 import datetime
 import json
 import importlib.util
+import ipaddress
 import os
 from pathlib import Path
 import re
@@ -1171,11 +1172,15 @@ def sync_port_urls(group, key, old, new):
         if key == 'MINIO_API_HOST_PORT' and target == 'workbench' and vals.get('MINIO_PRESIGN_USE_SSL') == 'false' and vals.get('MINIO_PRESIGN_PORT') == str(old):
             changes['MINIO_PRESIGN_PORT'] = str(new)
         edit_env(env_path(target), changes)
-    # Keep managed reverse proxies consistent; custom Nginx files are never edited.
+    # Keep the installer's reverse proxies in sync with the published ports.
+    domain_settings().refresh_port(ROOT, group, key, new)
+
+
+def domain_settings():
     spec = importlib.util.spec_from_file_location('basil_domain', SUPPORT / 'domain-ssl.py')
     domain = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(domain)
-    domain.refresh_port(ROOT, group, key, new)
+    return domain
 
 
 def service_label(service):
@@ -1296,7 +1301,116 @@ def select_services(cfg, requested, no_deps=False):
     return selected
 
 
+CLIENT_IP_CONFIG = {
+    'studio': ('studio-frontend', 'STUDIO_TRUSTED_PROXY_CIDRS'),
+    'workbench': ('workbench', 'AUTH_TRUSTED_PROXY_CIDRS'),
+}
+
+
+def prepare_client_ip(group, services):
+    if group not in CLIENT_IP_CONFIG or (services and not {group, group + '-frontend'}.intersection(services)):
+        return False
+    state = ROOT / '.domains.json'
+    if not state.is_file() or group not in json.loads(state.read_text()):
+        return False
+
+    consumer, trust_key = CLIENT_IP_CONFIG[group]
+    os.environ.pop(trust_key, None)
+    cfg = config(group)
+    environment = cfg['services'][consumer].get('environment', {})
+    if trust_key not in environment:
+        print('[WARN] Install a deployment package with trusted proxy support to enable real client IPs.')
+        return False
+
+    version = capture(['docker', 'version', '--format', '{{.Server.Version}}']).strip()
+    major = re.match(r'^(\d+)\.', version)
+    if sys.platform != 'linux' or major is None or int(major[1]) < 28:
+        message = 'Managed client IP forwarding requires Linux Docker Engine 28 or later for loopback-only publishing.'
+        if environment[trust_key]:
+            raise ValueError(message)
+        print('[WARN] ' + message)
+        return False
+
+    domain_settings().sanitize_client_ip(group)
+    if group == 'workbench':
+        os.environ.pop('WORKBENCH_BIND_HOST', None)
+        edit_env(env_path(group), {'WORKBENCH_BIND_HOST': '127.0.0.1'})
+        cfg = config(group)
+        for service in ('workbench', 'workbench-frontend'):
+            ports = cfg['services'][service].get('ports', [])
+            if not ports or any(mapping.get('host_ip') != '127.0.0.1' for mapping in ports):
+                raise ValueError(f'{service} must publish its ports on 127.0.0.1 for managed client IP forwarding.')
+    return True
+
+
+def service_network_settings(group, service):
+    ids = capture(compose(group) + ['ps', '-q', service]).split()
+    if not ids:
+        return None
+    if len(ids) != 1:
+        raise ValueError(f'Expected one running {service} container to configure trusted proxies.')
+    return json.loads(capture(['docker', 'inspect', '--format', '{{json .NetworkSettings}}', ids[0]]))
+
+
+def loopback_published(settings):
+    bindings = [binding for port in (settings.get('Ports') or {}).values() for binding in port or ()]
+    return bool(bindings) and all(binding.get('HostIp') == '127.0.0.1' for binding in bindings)
+
+
+def client_ip_cidrs(frontend, backend=None):
+    interfaces = json.loads(capture(['ip', '-j', '-4', 'address', 'show']))
+    local_ips = {address['local'] for interface in interfaces for address in interface.get('addr_info', [])
+                 if address.get('family') == 'inet'}
+    networks = frontend['Networks']
+    gateways = {endpoint.get('Gateway') for endpoint in networks.values()} & local_ips
+    if not gateways:
+        raise ValueError('Could not find a local Docker gateway for the managed Nginx frontend.')
+    trusted = {ipaddress.IPv4Address(gateway) for gateway in gateways}
+    if backend is not None:
+        peers = {ipaddress.ip_address(endpoint[key])
+                 for name, endpoint in networks.items() if name in backend['Networks']
+                 for key in ('IPAddress', 'GlobalIPv6Address') if endpoint.get(key)}
+        if not peers:
+            raise ValueError('Could not find a Workbench frontend address on a network shared with the API.')
+        trusted.update(peers)
+    return ','.join(sorted(f'{address}/{address.max_prefixlen}' for address in trusted))
+
+
+def refresh_client_ip(group, *, interactive):
+    frontend = group + '-frontend'
+    front_network = service_network_settings(group, frontend)
+    if front_network is None:
+        return
+    if group == 'workbench' and not loopback_published(front_network):
+        # Apply the managed binding on an existing frontend during an API-only deployment.
+        start_services(group, [frontend], no_deps=True, interactive=interactive)
+        front_network = service_network_settings(group, frontend)
+    if front_network is None or not loopback_published(front_network):
+        raise ValueError(f'{frontend} must have a running loopback-only publication.')
+
+    backend = None
+    if group == 'workbench':
+        backend = service_network_settings(group, 'workbench')
+        if backend is None:
+            raise ValueError('Deploy the Workbench API before configuring its trusted proxies.')
+    consumer, trust_key = CLIENT_IP_CONFIG[group]
+    cidrs = client_ip_cidrs(front_network, backend)
+    edit_env(env_path(group), {trust_key: cidrs})
+    # Compose recreates the consumer only if its configuration changed.
+    start_services(group, [consumer], no_deps=True, interactive=interactive)
+    if group == 'workbench':
+        # A recreated API can have a new address. Nginx resolves its upstream on reload.
+        run(compose(group) + ['exec', '-T', frontend, 'nginx', '-s', 'reload'])
+
+
 def up(group, services=(), recreate=False, no_deps=False, *, interactive=True):
+    managed_ip = prepare_client_ip(group, services)
+    start_services(group, services, recreate, no_deps, interactive=interactive)
+    if managed_ip:
+        refresh_client_ip(group, interactive=interactive)
+
+
+def start_services(group, services=(), recreate=False, no_deps=False, *, interactive=True):
     before = {g: env_path(g).read_text() for g in PORTS if env_path(g).exists()}
     cfg = config(group)
     selected = select_services(cfg, services, no_deps)
@@ -1441,13 +1555,14 @@ def nginx_text(domain, port, tls, target=None):
         try_files $uri =404;
     }
 '''
+    forwarded_for = '$remote_addr' if target in ('studio', 'workbench') else '$proxy_add_x_forwarded_for'
     proxy = f'''    client_max_body_size 500M;
     location / {{
         proxy_pass http://127.0.0.1:{port};
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For {forwarded_for};
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $basil_{domain.replace('.', '_').replace('-', '_')}_upgrade;
@@ -1466,7 +1581,7 @@ def nginx_text(domain, port, tls, target=None):
         proxy_pass http://127.0.0.1:{api_port};
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }}
 ''' + proxy
@@ -1536,28 +1651,55 @@ def check_domain_route(domain, challenge_path, token):
                   'Check inbound firewall/security-group rules, DNS and NAT routing from an external network.')
 
 
+def update_managed_proxy(conf, old, new):
+    if old == new:
+        return
+    if os.geteuid() != 0:
+        raise ValueError('Run sudo bash deploy.sh to update a managed proxy.')
+    ops.atomic_write(conf, new)
+    conf.chmod(0o644)
+    try:
+        reload_nginx()
+    except subprocess.SubprocessError:
+        ops.atomic_write(conf, old)
+        conf.chmod(0o644)
+        reload_nginx()
+        raise
+
+
+def sanitize_client_ip(target):
+    conf = NGINX_DIR / ('basil-' + target + '.conf')
+    old = conf.read_text()
+    if not old.startswith('# Managed by Basil deploy.sh'):
+        raise ValueError(f'Unexpected managed site configuration: {conf}')
+    header = re.compile(r'^([ \t]*proxy_set_header[ \t]+X-Forwarded-For[ \t]+)([^;\n]+);',
+                        re.IGNORECASE | re.MULTILINE)
+    values = [value.strip() for _, value in header.findall(old)]
+    if not values or any(value not in ('$remote_addr', '$proxy_add_x_forwarded_for') for value in values):
+        raise ValueError(f'Unexpected X-Forwarded-For configuration: {conf}')
+    new = header.sub(r'\g<1>$remote_addr;', old)
+    update_managed_proxy(conf, old, new)
+
+
 def refresh_port(root, group, key, port):
     state = root / '.domains.json'
     if not state.exists():
         return
     settings = json.loads(state.read_text())
+    state_changed = False
     for target, item in settings.items():
         if TARGETS.get(target) != (group, key):
             continue
         conf = NGINX_DIR / ('basil-' + target + '.conf')
         old = conf.read_text()
-        if os.geteuid() != 0:
-            raise ValueError('Run sudo bash deploy.sh to update a managed proxy.')
         if not valid_domain(item['domain']) or not old.startswith('# Managed by Basil deploy.sh'):
             raise ValueError(f'Unexpected managed site configuration: {conf}')
-        ops.atomic_write(conf, nginx_text(item['domain'], port, True, target))
-        conf.chmod(0o644)
-        try:
-            reload_nginx()
-        except subprocess.SubprocessError:
-            ops.atomic_write(conf, old); reload_nginx(); raise
-        item['port'] = port
-    ops.atomic_write(state, json.dumps(settings, indent=2) + '\n')
+        update_managed_proxy(conf, old, nginx_text(item['domain'], port, True, target))
+        if item['port'] != port:
+            item['port'] = port
+            state_changed = True
+    if state_changed:
+        ops.atomic_write(state, json.dumps(settings, indent=2) + '\n')
 
 
 def setup(target, domain, port):
@@ -4188,6 +4330,13 @@ self_test() {
   success "deploy.sh self-test passed."
 }
 
+lock_deployment() {
+  if command -v flock >/dev/null; then
+    exec 9<"$DEPLOY_DIR"
+    flock -n 9 || die 'Another deployment session is open in this directory.'
+  fi
+}
+
 main() {
   # Compose must use the configured application password, even if the caller exported this key.
   unset DEFAULT_USER_PASSWORD
@@ -4198,6 +4347,7 @@ main() {
       ;;
     --update)
       [[ $# -eq 1 ]] || die "Usage: ./deploy.sh [--self-test|--update|--health|--check]"
+      lock_deployment
       environment_check
       prepare
       service_update_menu
@@ -4218,10 +4368,7 @@ main() {
   esac
 
   show_banner
-  if command -v flock >/dev/null; then
-    exec 9<"$DEPLOY_DIR"
-    flock -n 9 || die 'Another deployment session is open in this directory.'
-  fi
+  lock_deployment
   if [[ -f "$DEPLOY_DIR/.aos-install/cleanup-pending" ]]; then
     if command -v python3 >/dev/null; then
       python3 "$SUPPORT_DIR/reset-deployment.py"

@@ -213,6 +213,7 @@ services:
     environment:
       NODE_ENV: ${NODE_ENV:-production}
       RESOURCE_HUB_SEED_ENABLED: ${RESOURCE_HUB_SEED_ENABLED:-false}
+      AUTH_TRUSTED_PROXY_CIDRS: ${AUTH_TRUSTED_PROXY_CIDRS:-}
       PORT: ${PORT:-3000}
       TZ: ${TZ:-Asia/Shanghai}
       APP_LOG_RETENTION_DAYS: ${APP_LOG_RETENTION_DAYS:-14}
@@ -332,7 +333,7 @@ services:
       AZURE_BLOB_CONTAINER: ${AZURE_BLOB_CONTAINER:-bascilclaw}
       AZURE_BLOB_PUBLIC_BASE_URL: ${AZURE_BLOB_PUBLIC_BASE_URL:-}
     ports:
-      - '${WORKBENCH_HOST_PORT:-38080}:${PORT:-3000}'
+      - '${WORKBENCH_BIND_HOST:+${WORKBENCH_BIND_HOST}:}${WORKBENCH_HOST_PORT:-38080}:${PORT:-3000}'
     # DB_SCHEMA stores application tables and migrations. The shared public schema supplies pg_trgm and vector.
     command:
       - sh
@@ -372,7 +373,7 @@ services:
       BASILOS_GATEWAY_HOST: ${BASILOS_GATEWAY_HOST:?BASILOS_GATEWAY_HOST is required}
       DESKTOP_DOWNLOAD_BASE_URL: ${DESKTOP_DOWNLOAD_BASE_URL:-}
     ports:
-      - '${WORKBENCH_FRONTEND_HOST_PORT:-31002}:80'
+      - '${WORKBENCH_BIND_HOST:+${WORKBENCH_BIND_HOST}:}${WORKBENCH_FRONTEND_HOST_PORT:-31002}:80'
     volumes:
       - ./workbench/frontend-logs:/var/log/nginx
     depends_on:
