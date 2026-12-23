@@ -1956,8 +1956,8 @@ TZ=Asia/Shanghai
 # Middleware images
 POSTGRES_IMAGE=registry.cn-hangzhou.aliyuncs.com/tyrion-image/pgvector
 POSTGRES_VERSION=pg16
-REDIS_IMAGE=registry.cn-hangzhou.aliyuncs.com/tyrion-image/redis
-REDIS_VERSION=7.2.4
+REDIS_IMAGE=redis
+REDIS_VERSION=7.2.17-alpine
 RABBITMQ_IMAGE=registry.cn-hangzhou.aliyuncs.com/tyrion-image/rabbitmq
 RABBITMQ_VERSION=3-management
 MINIO_IMAGE=registry.cn-hangzhou.aliyuncs.com/tyrion-image/minio
@@ -2120,7 +2120,7 @@ RUNTIME_VERSION=v1.8.25
 RUNTIME_SANDBOX_IMAGE=ghcr.io/basilos-ai/workbench-runtime-sandbox
 RUNTIME_SANDBOX_VERSION=latest
 RUNTIME_NGINX_IMAGE=nginx
-RUNTIME_NGINX_VERSION=1.29-alpine
+RUNTIME_NGINX_VERSION=1.30.9-alpine
 WORKBENCH_FRONTEND_PLATFORM=linux/amd64
 
 SERVER_HOST=http://workbench:3000

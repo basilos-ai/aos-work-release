@@ -1,6 +1,13 @@
 services:
   redis:
     image: "${REDIS_IMAGE}:${REDIS_VERSION}"
+    # Keep the existing host directory ownership and Bitnami's AOF persistence.
+    user: "1001:1001"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        test -n "$${REDIS_PASSWORD}"
+        exec redis-server --dir /data --appendonly yes --requirepass "$${REDIS_PASSWORD}"
     restart: unless-stopped
     environment:
       TZ: ${TZ}
@@ -8,12 +15,12 @@ services:
     ports:
       - "${REDIS_HOST_PORT}:6379"
     volumes:
-      - ./data/redis:/bitnami/redis/data
+      - ./data/redis:/data
     healthcheck:
       test:
         [
           "CMD-SHELL",
-          "redis-cli -a \"$${REDIS_PASSWORD}\" ping 2>/dev/null | grep -q PONG",
+          "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping 2>/dev/null | grep -q PONG",
         ]
       interval: 5s
       timeout: 5s
