@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# aos-work deployment release: v2026.12.23
+# aos-work deployment release: v2026.12.25
 
 set -Eeuo pipefail
 export LC_ALL=C
@@ -332,7 +332,8 @@ from urllib.parse import urlsplit
 RELEASES = 'https://github.com/basilos-ai/aos-work-release/releases'
 # Newest first. Add the new tag here when preparing a release.
 VERSIONS = {
-    'v2026.12.23': None,
+    'v2026.12.25': None,
+    'v2026.12.23': 'e37e4f523c5a88f555afc3a8fff7767a8cc742a360a37593bbab28ef926fdbe2',
     'v2026.12.22.3': '9e90bd8034a78bf4bab712ed5684d19a8b1e52bf9fa9213d7d0d19a252d7b1d3',
     'v2026.12.22.2': '3b9243d4356440ddea6cf5855c44a20ce58e7d35e9d37182ace1e972a832b95d',
     'v2026.12.22.1': '5a7756484c51fde53beb8f1399d624f13d92f3caa8957f57e2376a70d793f19e',
@@ -2099,7 +2100,7 @@ WORKBENCH_VERSION=v2.0.2
 WORKBENCH_FRONTEND_IMAGE=ghcr.io/basilos-ai/workbench-frontend
 WORKBENCH_FRONTEND_VERSION=v2.0.1
 RUNTIME_IMAGE=ghcr.io/basilos-ai/workbench-runtime
-RUNTIME_VERSION=v1.9.12
+RUNTIME_VERSION=v2.0.5
 RUNTIME_SANDBOX_IMAGE=ghcr.io/basilos-ai/workbench-runtime-sandbox
 RUNTIME_SANDBOX_VERSION=latest
 RUNTIME_NGINX_IMAGE=nginx
